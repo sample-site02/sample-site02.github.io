@@ -37,6 +37,14 @@
   }
   .drop:hover,.drop.over{border-color:var(--accent); background:var(--accent-soft); color:var(--accent)}
   .drop b{display:block; color:var(--ink); font-weight:600; margin-bottom:4px}
+  .drop.has{border-style:solid; border-color:var(--accent); background:var(--accent-soft); padding:22px 20px}
+  .drop.has b{color:var(--accent)}
+  .drop .fl{list-style:none; margin:12px auto 10px; padding:0; max-width:560px; text-align:left; color:var(--ink); font-size:13px; line-height:1.7}
+  .drop .fl li{display:flex; justify-content:space-between; gap:12px; border-top:1px solid var(--line); padding:5px 0}
+  .drop .fl li:first-child{border-top:0}
+  .drop .fl .n{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .drop .fl .k{color:var(--sub); white-space:nowrap}
+  .drop .hint{font-size:12px}
   button{
     font:inherit; border:0; border-radius:10px; padding:12px 22px; cursor:pointer;
     background:var(--accent); color:#fff; font-weight:600; letter-spacing:.04em; transition:opacity .2s, transform .1s;
@@ -172,7 +180,36 @@ function remText(sec) {
 }
 function baseName(n) { return n.replace(/\.[^.]+$/, ""); }
 
+function kindOf(f) {
+  const e = (f.name.split(".").pop() || "").toLowerCase();
+  const video = ["mp4", "mov", "mkv", "webm", "avi"].includes(e);
+  const audio = ["m4a", "mp3", "wav", "aac", "flac", "ogg", "opus"].includes(e);
+  return (video ? "動画" : audio ? "音声" : "ファイル") + (e ? "（" + e + "）" : "");
+}
+function sizeText(b) { return b >= 1e9 ? (b / 1e9).toFixed(2) + "GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + "MB" : Math.max(1, Math.round(b / 1e3)) + "KB"; }
+function renderDrop() {
+  drop.classList.toggle("has", files.length > 0);
+  drop.innerHTML = "";
+  const b = document.createElement("b");
+  if (!files.length) {
+    b.textContent = "ここにファイルをドラッグ、またはクリックして選ぶ";
+    drop.append(b, document.createTextNode("複数まとめて入れられます（m4a・mp3・wav・mp4 など）"));
+    return;
+  }
+  b.textContent = `✔ ファイルが入っています（${files.length}件）`;
+  const ul = document.createElement("ul"); ul.className = "fl";
+  for (const x of files) {
+    const li = document.createElement("li");
+    const n = document.createElement("span"); n.className = "n"; n.textContent = x.file.name;
+    const k = document.createElement("span"); k.className = "k"; k.textContent = `${kindOf(x.file)} ・ ${sizeText(x.file.size)}`;
+    li.append(n, k); ul.append(li);
+  }
+  const h = document.createElement("div"); h.className = "hint"; h.textContent = "さらに追加するときは、ここにドラッグ、またはクリック";
+  drop.append(b, ul, h);
+}
+
 function render() {
+  renderDrop();
   const el = $("#list");
   if (!files.length) { el.innerHTML = '<p class="empty">まだファイルがありません</p>'; return; }
   el.innerHTML = "";
