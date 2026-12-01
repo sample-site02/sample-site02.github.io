@@ -78,6 +78,25 @@
     background:#fafafa; border:1px solid var(--line); border-radius:10px; padding:16px; max-height:260px; overflow:auto; margin:10px 0 0;
   }
   .empty{color:var(--sub); font-size:14px}
+
+  .card.main{position:relative; overflow:hidden}
+  .card.main.working::before{
+    content:""; position:absolute; left:0; top:0; width:100%; height:4px;
+    background:linear-gradient(90deg,transparent,var(--accent),transparent) no-repeat; background-size:40% 100%;
+    animation:sweep 1.5s ease-in-out infinite;
+  }
+  @keyframes sweep{from{background-position:-40% 0} to{background-position:140% 0}}
+  .results{display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows .8s cubic-bezier(.2,.8,.2,1), opacity .8s ease}
+  .results[data-open="true"]{grid-template-rows:1fr; opacity:1}
+  .results > .inner{overflow:hidden; min-height:0}
+  .results .pad{margin-top:28px; padding-top:24px; border-top:1px solid var(--line)}
+  .state.run{color:var(--accent); font-weight:600}
+  .state.run::before{content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--accent); margin-right:8px; animation:pulse 1.1s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.25; transform:scale(.8)} 50%{opacity:1; transform:scale(1.2)}}
+  .bar.run i{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.28) 0 8px,transparent 8px 16px); background-size:23px 23px; animation:stripe 1s linear infinite}
+  @keyframes stripe{to{background-position:23px 0}}
+  .warn b::before{content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--err); margin-right:8px; vertical-align:middle; animation:pulse 1.1s ease-in-out infinite}
+  @media (prefers-reduced-motion: reduce){ .card.main.working::before,.state.run::before,.bar.run i,.warn b::before{animation:none} .results{transition:none} }
   footer{margin-top:28px; font-size:12px; color:var(--sub); line-height:1.9}
 </style>
 </head>
@@ -98,8 +117,8 @@
     <p class="note" id="gpuNote" style="margin:12px 0 0"></p>
   </section>
 
-  <section class="card">
-    <p class="label">2　ファイルを入れる</p>
+  <section class="card main" id="main">
+    <p class="label">2　ファイルを入れて、文字にする</p>
     <div class="drop" id="drop">
       <b>ここにファイルをドラッグ、またはクリックして選ぶ</b>
       複数まとめて入れられます（m4a・mp3・wav・mp4 など）
@@ -114,24 +133,10 @@
       止まると、ここまでの文字も消えて、最初からやり直しになります。どうしても開き直すときは、先に下の「途中までをダウンロード」を押して保存してください。
     </div>
     <div class="status" id="status"></div>
-  </section>
-
-  <section class="card">
-    <p class="label">3　結果</p>
-    <div id="list"><p class="empty">まだファイルがありません</p></div>
-  </section>
-
-  <section class="card">
-    <p class="label">4　すでに文字にした分の、抜けをなおす</p>
-    <p class="note" style="margin:0 0 12px">いまある文字起こしの txt と、その元の音声を1つずつ入れてください。音があるのに文字が少ない所だけをやり直して、補った txt を作ります（元の txt は変わりません）。</p>
-    <div class="drop" id="drop2">
-      <b>ここに「音声」と「txt」を1つずつ入れる（ドラッグ、またはクリック）</b>
-      音声：m4a・mp3・wav・mp4 など　／　txt：このページで保存した文字起こし
-    </div>
-    <input type="file" id="file2" accept="audio/*,video/*,.txt,text/plain" multiple hidden>
-    <div class="actions"><button id="fix" disabled>抜けをなおす</button></div>
-    <div class="status" id="status2"></div>
-    <div id="fixout"></div>
+    <div class="results" id="results" data-open="false"><div class="inner"><div class="pad">
+      <p class="label">結果</p>
+      <div id="list"><p class="empty">まだファイルがありません</p></div>
+    </div></div></div>
   </section>
 
   <footer>
@@ -236,11 +241,12 @@ function render() {
   files.forEach((x, i) => {
     const d = document.createElement("div");
     d.className = "item";
-    const cls = x.state === "完了" ? "done" : x.state.startsWith("エラー") ? "err" : "";
+    const run = !["待機中", "完了"].includes(x.state) && !x.state.startsWith("エラー");
+    const cls = x.state === "完了" ? "done" : x.state.startsWith("エラー") ? "err" : run ? "run" : "";
     d.innerHTML = `
       <div class="row"><div class="name"></div><div class="state ${cls}">${x.state}</div></div>
       ${x.state === "文字起こし中" ? `<div class="big"><span class="pct">${Math.floor(x.pct)}%</span><span class="rem">${x.remainS == null ? "残り時間を計算中…" : "残り約 " + remText(x.remainS)}</span><span class="sub">${x.doneText || ""}</span></div>` : ""}
-      <div class="bar"><i style="width:${x.pct}%"></i></div>
+      <div class="bar ${run ? "run" : ""}"><i style="width:${x.pct}%"></i></div>
       <div class="meta">${x.meta}</div>
       <div class="btns"></div>`;
     d.querySelector(".name").textContent = x.file.name;
@@ -431,6 +437,9 @@ function parseTxt(t) {
 $("#start").onclick = async () => {
   busy = true; $("#start").disabled = true;
   $("#warn").hidden = false;
+  $("#main").classList.add("working");
+  $("#results").dataset.open = "true";
+  setTimeout(() => $("#results").scrollIntoView({ behavior: "smooth", block: "nearest" }), 250);
   window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ""; return ""; };
   let lock = null;
   try { lock = await navigator.wakeLock?.request("screen"); } catch (e) {}
@@ -490,88 +499,13 @@ $("#start").onclick = async () => {
   } finally {
     busy = false;
     $("#warn").hidden = true;
+    $("#main").classList.remove("working");
     window.onbeforeunload = null;
     try { await lock?.release(); } catch (e) {}
     $("#start").disabled = !files.some(x => x.state === "待機中");
-    renderDrop2();
   }
 };
 
-// ===== 4 すでに文字にした分の、抜けをなおす =====
-const fx = { audio: null, txt: null };
-const drop2 = $("#drop2"), input2 = $("#file2");
-drop2.onclick = () => input2.click();
-input2.onchange = () => { addFixFiles(input2.files); input2.value = ""; };
-drop2.ondragover = (e) => { e.preventDefault(); drop2.classList.add("over"); };
-drop2.ondragleave = () => drop2.classList.remove("over");
-drop2.ondrop = (e) => { e.preventDefault(); drop2.classList.remove("over"); addFixFiles(e.dataTransfer.files); };
-function addFixFiles(list) {
-  for (const f of list) { if (/\.txt$/i.test(f.name)) fx.txt = f; else fx.audio = f; }
-  renderDrop2();
-}
-function renderDrop2() {
-  const has = fx.audio || fx.txt;
-  drop2.classList.toggle("has", !!has);
-  drop2.innerHTML = "";
-  const b = document.createElement("b");
-  if (!has) {
-    b.textContent = "ここに「音声」と「txt」を1つずつ入れる（ドラッグ、またはクリック）";
-    drop2.append(b, document.createTextNode("音声：m4a・mp3・wav・mp4 など　／　txt：このページで保存した文字起こし"));
-  } else {
-    b.textContent = fx.audio && fx.txt ? "✔ 音声と txt が入っています" : "あと1つ入れてください";
-    const ul = document.createElement("ul"); ul.className = "fl";
-    for (const [label, f] of [["音声", fx.audio], ["txt", fx.txt]]) {
-      const li = document.createElement("li");
-      const n = document.createElement("span"); n.className = "n"; n.textContent = f ? f.name : "（まだ入っていません）";
-      const k = document.createElement("span"); k.className = "k"; k.textContent = f ? `${label} ・ ${sizeText(f.size)}` : label;
-      li.append(n, k); ul.append(li);
-    }
-    drop2.append(b, ul);
-  }
-  $("#fix").disabled = busy || !(fx.audio && fx.txt);
-}
-$("#fix").onclick = async () => {
-  if (busy) return;
-  busy = true; $("#fix").disabled = true; $("#start").disabled = true; $("#warn").hidden = false;
-  window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ""; return ""; };
-  statusEl = $("#status2"); $("#fixout").innerHTML = "";
-  let lock = null;
-  try { lock = await navigator.wakeLock?.request("screen"); } catch (e) {}
-  try {
-    await loadModel();
-    status("音声を読み込んでいます…");
-    const audio = await decode(fx.audio), total = audio.length / SR;
-    const { header, recs } = parseTxt((await fx.txt.text()).replace(/^﻿/, ""));
-    if (!recs.length) throw new Error("txt の中に「[時:分] 文字」の形の行が見つかりませんでした");
-    if (recs[recs.length - 1].t > total + 5) throw new Error(`txt の最後の時刻（${fmt(recs[recs.length - 1].t)}）が、音声の長さ（${fmt(total)}）より後ろです。音声と txt の組み合わせが違う可能性があります`);
-    status("音があるのに文字が少ない所を調べています…");
-    const rr = await repairRecs(recs, audio, total, {}, (k, n) => status(`抜けの疑いがある所をやり直し中… ${k} / ${n}`));
-    const text = (header ? header + "\n\n" : "") + recsToLines(recs).join("\n") + "\n";
-    const name = fx.txt.name.replace(/\.txt$/i, "") + "_抜けを補った.txt";
-    const out = $("#fixout");
-    const sum = document.createElement("p"); sum.className = "meta"; sum.style.marginTop = "14px";
-    sum.textContent = `抜けの疑い ${rr.found}か所 → 文字を補えた ${rr.fixed}か所、補えず印を付けた ${rr.unresolved}か所`;
-    const btn = document.createElement("button"); btn.className = "ghost"; btn.textContent = "補ったテキストをダウンロード";
-    btn.onclick = () => {
-      const blob = new Blob(["﻿" + text], { type: "text/plain;charset=utf-8" });
-      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    };
-    const pre = document.createElement("pre");
-    const fixedList = recs.filter(r => r.before !== undefined || r.warn);
-    pre.textContent = fixedList.length ? fixedList.map(r => `[${fmt(r.t)}]\n前：${r.before ?? r.text}\n後：${r.text}${r.warn ? "\n⚠ まだ文字が少ない（印を付けました）" : ""}`).join("\n\n") : "やり直しが必要な所は見つかりませんでした。";
-    out.append(sum, document.createElement("div"), btn, pre);
-    status(`終わりました。保存名：${name}`);
-  } catch (e) {
-    console.error(e);
-    status("うまくいきませんでした：" + (e?.message || e), true);
-  } finally {
-    busy = false; statusEl = null; $("#warn").hidden = true; window.onbeforeunload = null;
-    try { await lock?.release(); } catch (e) {}
-    $("#start").disabled = !files.some(x => x.state === "待機中");
-    renderDrop2();
-  }
-};
 </script>
 </body>
 </html>
