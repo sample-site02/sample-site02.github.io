@@ -188,6 +188,11 @@ function render() {
       <div class="btns"></div>`;
     d.querySelector(".name").textContent = x.file.name;
     const btns = d.querySelector(".btns");
+    if (x.state === "待機中") {
+      const bc = document.createElement("button"); bc.className = "ghost"; bc.textContent = "取り消す";
+      bc.onclick = () => cancelWaiting(x);
+      btns.append(bc);
+    }
     if (x.lines.length) {
       const b1 = document.createElement("button"); b1.className = "ghost";
       b1.textContent = x.state === "完了" ? "テキストをダウンロード" : "途中までをダウンロード";
@@ -201,6 +206,20 @@ function render() {
     }
     el.append(d);
   });
+  const nw = files.filter(x => x.state === "待機中").length;
+  if (nw >= 2) {
+    const ba = document.createElement("button"); ba.className = "ghost"; ba.textContent = `待機中の${nw}件をすべて取り消す`;
+    ba.onclick = () => { for (const x of files.filter(y => y.state === "待機中")) cancelWaiting(x, true); render(); $("#start").disabled = busy || !files.some(x => x.state === "待機中"); };
+    el.append(ba);
+  }
+}
+
+// 待機中のファイルを一覧から外す（文字起こし中・完了のものは対象外）
+function cancelWaiting(x, quiet) {
+  if (x.state !== "待機中") return;
+  const i = files.indexOf(x);
+  if (i >= 0) files.splice(i, 1);
+  if (!quiet) { render(); $("#start").disabled = busy || !files.some(y => y.state === "待機中"); }
 }
 
 // 話していないのにAIが勝手に入れる定番の文（動画の終わりの挨拶など）を取り除く
