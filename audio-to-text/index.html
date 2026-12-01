@@ -54,7 +54,11 @@
   .name{font-weight:600; word-break:break-all}
   .state{font-size:13px; color:var(--sub); white-space:nowrap}
   .state.done{color:var(--ok)} .state.err{color:var(--err)}
-  .bar{height:4px; background:var(--line); border-radius:4px; overflow:hidden; margin:10px 0 6px}
+  .bar{height:10px; background:var(--line); border-radius:10px; overflow:hidden; margin:10px 0 8px}
+  .big{display:flex; align-items:baseline; gap:18px; margin:14px 0 2px; flex-wrap:wrap}
+  .big .pct{font-size:44px; font-weight:600; letter-spacing:.02em; color:var(--accent); line-height:1.1}
+  .big .rem{font-size:20px; font-weight:600}
+  .big .sub{font-size:13px; color:var(--sub)}
   .bar i{display:block; height:100%; width:0; background:var(--accent); transition:width .4s ease}
   .meta{font-size:12px; color:var(--sub)}
   .btns{display:flex; gap:8px; margin-top:8px}
@@ -154,6 +158,12 @@ function fmt(sec) {
   const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
 }
+function remText(sec) {
+  if (sec < 60) return "1分未満";
+  const m = Math.round(sec / 60);
+  if (m < 60) return m + "分";
+  return Math.floor(m / 60) + "時間" + (m % 60 ? (m % 60) + "分" : "");
+}
 function baseName(n) { return n.replace(/\.[^.]+$/, ""); }
 
 function render() {
@@ -166,6 +176,7 @@ function render() {
     const cls = x.state === "完了" ? "done" : x.state.startsWith("エラー") ? "err" : "";
     d.innerHTML = `
       <div class="row"><div class="name"></div><div class="state ${cls}">${x.state}</div></div>
+      ${x.state === "文字起こし中" ? `<div class="big"><span class="pct">${Math.floor(x.pct)}%</span><span class="rem">${x.remainS == null ? "残り時間を計算中…" : "残り約 " + remText(x.remainS)}</span><span class="sub">${x.doneText || ""}</span></div>` : ""}
       <div class="bar"><i style="width:${x.pct}%"></i></div>
       <div class="meta">${x.meta}</div>
       <div class="btns"></div>`;
@@ -257,10 +268,13 @@ $("#start").onclick = async () => {
           const doneS = Math.min(total, s + BLOCK_S);
           const el = (performance.now() - t0) / 1000;
           x.pct = doneS / total * 100;
+          x.remainS = doneS >= 30 ? el / doneS * (total - doneS) : null;
+          x.doneText = `${fmt(doneS)} / ${fmt(total)} まで終了`;
+          document.title = `${Math.floor(x.pct)}% 文字起こし中`;
           x.meta = `${fmt(doneS)} / ${fmt(total)}　経過 ${fmt(el)}　残り目安 ${fmt(el / doneS * (total - doneS))}`;
           render();
         }
-        x.state = "完了"; x.pct = 100;
+        x.state = "完了"; x.pct = 100; document.title = "文字起こし（完了）";
         x.meta = `音声 ${fmt(total)}　かかった時間 ${fmt((performance.now() - t0) / 1000)}`;
         render();
       } catch (e) {
