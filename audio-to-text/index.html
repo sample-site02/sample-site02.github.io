@@ -56,6 +56,9 @@
   .note{font-size:13px; color:var(--sub)}
   .status{font-size:14px; margin-top:14px; min-height:1.8em}
   .status.err{color:var(--err)}
+  .warn{margin-top:14px; padding:12px 14px; border:1px solid #e3c3c3; background:#fbf1f1; color:#6b2b2b; border-radius:10px; font-size:13px; line-height:1.7}
+  .warn b{display:block; color:var(--err); margin-bottom:2px}
+  .warn[hidden]{display:none}
   .item{border-top:1px solid var(--line); padding:16px 0}
   .item:first-child{border-top:0; padding-top:0}
   .row{display:flex; justify-content:space-between; gap:12px; align-items:center}
@@ -105,6 +108,10 @@
     <div class="actions">
       <button id="start" disabled>文字起こしを始める</button>
       <span class="note">終わるまで、このタブは閉じないでください</span>
+    </div>
+    <div class="warn" id="warn" hidden>
+      <b>⚠ 処理中です。このページを開き直す・閉じる・戻ると、止まります。</b>
+      止まると、ここまでの文字も消えて、最初からやり直しになります。どうしても開き直すときは、先に下の「途中までをダウンロード」を押して保存してください。
     </div>
     <div class="status" id="status"></div>
   </section>
@@ -312,6 +319,8 @@ async function decode(file) {
 
 $("#start").onclick = async () => {
   busy = true; $("#start").disabled = true;
+  $("#warn").hidden = false;
+  window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ""; return ""; };
   let lock = null;
   try { lock = await navigator.wakeLock?.request("screen"); } catch (e) {}
   try {
@@ -358,6 +367,8 @@ $("#start").onclick = async () => {
     status("うまく始められませんでした：" + (e?.message || e), true);
   } finally {
     busy = false;
+    $("#warn").hidden = true;
+    window.onbeforeunload = null;
     try { await lock?.release(); } catch (e) {}
     $("#start").disabled = !files.some(x => x.state === "待機中");
   }
