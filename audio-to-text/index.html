@@ -121,6 +121,19 @@
     <div id="list"><p class="empty">まだファイルがありません</p></div>
   </section>
 
+  <section class="card">
+    <p class="label">4　すでに文字にした分の、抜けをなおす</p>
+    <p class="note" style="margin:0 0 12px">いまある文字起こしの txt と、その元の音声を1つずつ入れてください。音があるのに文字が少ない所だけをやり直して、補った txt を作ります（元の txt は変わりません）。</p>
+    <div class="drop" id="drop2">
+      <b>ここに「音声」と「txt」を1つずつ入れる（ドラッグ、またはクリック）</b>
+      音声：m4a・mp3・wav・mp4 など　／　txt：このページで保存した文字起こし
+    </div>
+    <input type="file" id="file2" accept="audio/*,video/*,.txt,text/plain" multiple hidden>
+    <div class="actions"><button id="fix" disabled>抜けをなおす</button></div>
+    <div class="status" id="status2"></div>
+    <div id="fixout"></div>
+  </section>
+
   <footer>
     文字起こしには OpenAI の Whisper（ウィスパー）を使っています。読み込んだデータはブラウザに保存されるので、2回目からはすぐに始まります。
   </footer>
@@ -282,7 +295,8 @@ function download(x) {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-function status(msg, err) { const s = $("#status"); s.textContent = msg; s.className = "status" + (err ? " err" : ""); }
+let statusEl = null;
+function status(msg, err) { const s = statusEl || $("#status"); s.textContent = msg; s.className = "status" + (err ? " err" : ""); }
 
 async function loadModel() {
   const key = document.querySelector('input[name="model"]:checked').value;
@@ -317,6 +331,103 @@ async function decode(file) {
   } finally { ctx.close(); }
 }
 
+// ===== 抜けの検出と、やり直し =====
+// AIが「ここは話していない」と判断して飛ばすことがあるので、その判断は信用しない。
+// 音そのものを調べて「音があるのに文字が少ない所」を見つけ、短く区切って文字にし直す。
+// それでも文字にならなかった所は、黙って飛ばさず、txt に印を残す。
+const FR = 0.5;
+function energyOf(audio) {
+  const step = Math.floor(SR * FR), n = Math.ceil(audio.length / step), e = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = i * step, b = Math.min(audio.length, a + step); let sum = 0;
+    for (let j = a; j < b; j++) sum += audio[j] * audio[j];
+    e[i] = Math.sqrt(sum / Math.max(1, b - a));
+  }
+  return e;
+}
+function speechMaskOf(e) {
+  const sorted = Array.from(e).sort((p, q) => p - q);
+  const floor = sorted[Math.floor(sorted.length * 0.1)] || 0;
+  const thr = Math.max(0.006, floor * 3);
+  return Array.from(e, v => v > thr);
+}
+const textLen = (t) => t.replace(/\s/g, "").length;
+// 同じ言葉が何度も続く文は、AIが音楽や雑音から作った可能性が高いので、補う文としては使わない
+const isRepetitive = (t) => /(.{2,20}?)\1{2,}/.test(t.replace(/\s/g, ""));
+function spanInfo(mask, a, b) {
+  const i0 = Math.floor(a / FR), i1 = Math.min(mask.length, Math.ceil(b / FR));
+  let c = 0, first = -1, last = -1;
+  for (let i = i0; i < i1; i++) if (mask[i]) { c++; if (first < 0) first = i; last = i; }
+  return { speechSec: c * FR, first: first < 0 ? null : first * FR, last: last < 0 ? null : (last + 1) * FR };
+}
+// 音のある時間1秒あたり、2文字より少ない（ふつうは5〜8文字）なら「文字が少ない」とみなす
+function isShort(len, speechSec) { return speechSec >= 3 && len < speechSec * 2; }
+function windowsFor(e, a, b, win) {
+  const out = []; let cur = a;
+  while (b - cur > win * 1.4) {
+    const target = cur + win;
+    let best = Math.round(target / FR), bv = Infinity;
+    for (let i = Math.round((target - 2) / FR); i <= Math.round((target + 2) / FR); i++) if (i >= 0 && i < e.length && e[i] < bv) { bv = e[i]; best = i; }
+    out.push([cur, best * FR]); cur = best * FR;
+  }
+  out.push([cur, b]); return out;
+}
+async function redoSpan(audio, e, mask, a, b, win, x) {
+  let text = "";
+  for (const [s0, t0] of windowsFor(e, a, b, win)) {
+    const info = spanInfo(mask, s0, t0);
+    if (info.first == null) continue;
+    const s2 = Math.max(0, info.first - 0.4), t2 = Math.min(audio.length / SR, info.last + 0.4);
+    const seg = audio.subarray(Math.floor(s2 * SR), Math.floor(t2 * SR));
+    if (seg.length < SR * 0.4) continue;
+    const out = await asr(seg, { language: "japanese", task: "transcribe", return_timestamps: false });
+    text += cleanHallu((out.text || "").trim(), x || {});
+  }
+  return text;
+}
+async function repairRecs(recs, audio, total, x, progress) {
+  const e = energyOf(audio), mask = speechMaskOf(e), jobs = [];
+  recs.forEach((r, i) => {
+    const a = r.t, b = i + 1 < recs.length ? recs[i + 1].t : total;
+    if (b - a < 2) return;
+    const inf = spanInfo(mask, a, b);
+    if (isShort(textLen(r.text), inf.speechSec)) jobs.push({ r, a, b, inf });
+  });
+  let k = 0, fixed = 0, unresolved = 0;
+  for (const j of jobs) {
+    progress?.(++k, jobs.length);
+    let best = j.r.text;
+    for (const win of [10, 6]) {
+      const t = await redoSpan(audio, e, mask, j.a, j.b, win, x);
+      if (!isRepetitive(t) && textLen(t) > textLen(best)) best = t;
+      if (!isShort(textLen(best), j.inf.speechSec)) break;
+    }
+    if (best !== j.r.text) { j.r.before = j.r.text; j.r.text = best; fixed++; }
+    if (isShort(textLen(best), j.inf.speechSec)) { j.r.warn = { a: j.a, b: j.b }; unresolved++; }
+  }
+  return { found: jobs.length, fixed, unresolved };
+}
+function recsToLines(recs) {
+  const out = [];
+  for (const r of recs) {
+    out.push(`[${fmt(r.t)}] ${r.text}`);
+    if (r.warn) out.push(`[${fmt(r.warn.a)}] ⚠ ここ（${fmt(r.warn.a)}〜${fmt(r.warn.b)}）は、音があるのに文字が少ないです。文字にできていない話があるかもしれません。聞いて確認してください。`);
+  }
+  return out;
+}
+function parseTxt(t) {
+  const header = [], recs = [];
+  for (const ln of t.split(/\r?\n/)) {
+    const m = ln.match(/^\[(?:(\d+):)?(\d+):(\d+)\] ?(.*)$/);
+    if (m) {
+      if (m[4].startsWith("⚠ ここ（")) continue;
+      recs.push({ t: (m[1] ? +m[1] : 0) * 3600 + +m[2] * 60 + +m[3], text: m[4] });
+    } else if (!recs.length && ln.trim() && !header.length) header.push(ln.trim());
+  }
+  return { header: header[0] || "", recs };
+}
+// ===== ここまで =====
+
 $("#start").onclick = async () => {
   busy = true; $("#start").disabled = true;
   $("#warn").hidden = false;
@@ -333,7 +444,7 @@ $("#start").onclick = async () => {
         const audio = await decode(x.file);
         const total = audio.length / SR;
         const t0 = performance.now();
-        x.state = "文字起こし中"; render();
+        x.state = "文字起こし中"; x.recs = []; render();
         status(`「${x.file.name}」を文字起こししています`);
         for (let s = 0; s < total; s += BLOCK_S) {
           const seg = audio.subarray(Math.floor(s * SR), Math.floor(Math.min(total, s + BLOCK_S) * SR));
@@ -342,7 +453,7 @@ $("#start").onclick = async () => {
           const chunks = out.chunks?.length ? out.chunks : [{ timestamp: [0, null], text: out.text }];
           for (const c of chunks) {
             const t = cleanHallu((c.text || "").trim(), x);
-            if (t) x.lines.push(`[${fmt(s + (c.timestamp?.[0] ?? 0))}] ${t}`);
+            if (t) { x.recs.push({ t: s + (c.timestamp?.[0] ?? 0), text: t }); x.lines.push(`[${fmt(s + (c.timestamp?.[0] ?? 0))}] ${t}`); }
           }
           const doneS = Math.min(total, s + BLOCK_S);
           const el = (performance.now() - t0) / 1000;
@@ -353,8 +464,19 @@ $("#start").onclick = async () => {
           x.meta = `${fmt(doneS)} / ${fmt(total)}　経過 ${fmt(el)}　残り目安 ${fmt(el / doneS * (total - doneS))}` + (x.removed ? `　言っていない文を自動で削除：${x.removed}か所` : "");
           render();
         }
+        let repairNote = "";
+        try {
+          x.state = "抜けの確認・やり直し中"; x.pct = 100; x.remainS = null;
+          x.meta = "音があるのに文字が少ない所を調べています…"; document.title = "抜けの確認中"; render();
+          const rr = await repairRecs(x.recs, audio, total, x, (k, n) => { x.meta = `抜けの疑いがある所をやり直し中… ${k} / ${n}`; render(); });
+          x.lines = recsToLines(x.recs);
+          repairNote = `　抜けの疑い ${rr.found}か所 → 文字を補えた ${rr.fixed}か所、補えず印を付けた ${rr.unresolved}か所`;
+        } catch (e) {
+          console.error(e);
+          repairNote = `　抜けの確認でエラー：${e?.message || e}（文字起こし自体は終わっています）`;
+        }
         x.state = "完了"; x.pct = 100; document.title = "文字起こし（完了）";
-        x.meta = `音声 ${fmt(total)}　かかった時間 ${fmt((performance.now() - t0) / 1000)}`;
+        x.meta = `音声 ${fmt(total)}　かかった時間 ${fmt((performance.now() - t0) / 1000)}` + (x.removed ? `　言っていない文を自動で削除：${x.removed}か所` : "") + repairNote;
         render();
       } catch (e) {
         console.error(e);
@@ -371,6 +493,83 @@ $("#start").onclick = async () => {
     window.onbeforeunload = null;
     try { await lock?.release(); } catch (e) {}
     $("#start").disabled = !files.some(x => x.state === "待機中");
+    renderDrop2();
+  }
+};
+
+// ===== 4 すでに文字にした分の、抜けをなおす =====
+const fx = { audio: null, txt: null };
+const drop2 = $("#drop2"), input2 = $("#file2");
+drop2.onclick = () => input2.click();
+input2.onchange = () => { addFixFiles(input2.files); input2.value = ""; };
+drop2.ondragover = (e) => { e.preventDefault(); drop2.classList.add("over"); };
+drop2.ondragleave = () => drop2.classList.remove("over");
+drop2.ondrop = (e) => { e.preventDefault(); drop2.classList.remove("over"); addFixFiles(e.dataTransfer.files); };
+function addFixFiles(list) {
+  for (const f of list) { if (/\.txt$/i.test(f.name)) fx.txt = f; else fx.audio = f; }
+  renderDrop2();
+}
+function renderDrop2() {
+  const has = fx.audio || fx.txt;
+  drop2.classList.toggle("has", !!has);
+  drop2.innerHTML = "";
+  const b = document.createElement("b");
+  if (!has) {
+    b.textContent = "ここに「音声」と「txt」を1つずつ入れる（ドラッグ、またはクリック）";
+    drop2.append(b, document.createTextNode("音声：m4a・mp3・wav・mp4 など　／　txt：このページで保存した文字起こし"));
+  } else {
+    b.textContent = fx.audio && fx.txt ? "✔ 音声と txt が入っています" : "あと1つ入れてください";
+    const ul = document.createElement("ul"); ul.className = "fl";
+    for (const [label, f] of [["音声", fx.audio], ["txt", fx.txt]]) {
+      const li = document.createElement("li");
+      const n = document.createElement("span"); n.className = "n"; n.textContent = f ? f.name : "（まだ入っていません）";
+      const k = document.createElement("span"); k.className = "k"; k.textContent = f ? `${label} ・ ${sizeText(f.size)}` : label;
+      li.append(n, k); ul.append(li);
+    }
+    drop2.append(b, ul);
+  }
+  $("#fix").disabled = busy || !(fx.audio && fx.txt);
+}
+$("#fix").onclick = async () => {
+  if (busy) return;
+  busy = true; $("#fix").disabled = true; $("#start").disabled = true; $("#warn").hidden = false;
+  window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ""; return ""; };
+  statusEl = $("#status2"); $("#fixout").innerHTML = "";
+  let lock = null;
+  try { lock = await navigator.wakeLock?.request("screen"); } catch (e) {}
+  try {
+    await loadModel();
+    status("音声を読み込んでいます…");
+    const audio = await decode(fx.audio), total = audio.length / SR;
+    const { header, recs } = parseTxt((await fx.txt.text()).replace(/^﻿/, ""));
+    if (!recs.length) throw new Error("txt の中に「[時:分] 文字」の形の行が見つかりませんでした");
+    if (recs[recs.length - 1].t > total + 5) throw new Error(`txt の最後の時刻（${fmt(recs[recs.length - 1].t)}）が、音声の長さ（${fmt(total)}）より後ろです。音声と txt の組み合わせが違う可能性があります`);
+    status("音があるのに文字が少ない所を調べています…");
+    const rr = await repairRecs(recs, audio, total, {}, (k, n) => status(`抜けの疑いがある所をやり直し中… ${k} / ${n}`));
+    const text = (header ? header + "\n\n" : "") + recsToLines(recs).join("\n") + "\n";
+    const name = fx.txt.name.replace(/\.txt$/i, "") + "_抜けを補った.txt";
+    const out = $("#fixout");
+    const sum = document.createElement("p"); sum.className = "meta"; sum.style.marginTop = "14px";
+    sum.textContent = `抜けの疑い ${rr.found}か所 → 文字を補えた ${rr.fixed}か所、補えず印を付けた ${rr.unresolved}か所`;
+    const btn = document.createElement("button"); btn.className = "ghost"; btn.textContent = "補ったテキストをダウンロード";
+    btn.onclick = () => {
+      const blob = new Blob(["﻿" + text], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    };
+    const pre = document.createElement("pre");
+    const fixedList = recs.filter(r => r.before !== undefined || r.warn);
+    pre.textContent = fixedList.length ? fixedList.map(r => `[${fmt(r.t)}]\n前：${r.before ?? r.text}\n後：${r.text}${r.warn ? "\n⚠ まだ文字が少ない（印を付けました）" : ""}`).join("\n\n") : "やり直しが必要な所は見つかりませんでした。";
+    out.append(sum, document.createElement("div"), btn, pre);
+    status(`終わりました。保存名：${name}`);
+  } catch (e) {
+    console.error(e);
+    status("うまくいきませんでした：" + (e?.message || e), true);
+  } finally {
+    busy = false; statusEl = null; $("#warn").hidden = true; window.onbeforeunload = null;
+    try { await lock?.release(); } catch (e) {}
+    $("#start").disabled = !files.some(x => x.state === "待機中");
+    renderDrop2();
   }
 };
 </script>
