@@ -197,6 +197,14 @@ function render() {
   });
 }
 
+// 話していないのにAIが勝手に入れる定番の文（動画の終わりの挨拶など）を取り除く
+const HALLU = /(最後まで)?(ご視聴|ご清聴)(を)?(いただき|頂き)?(本当に)?(ありがとうございました|ありがとうございます)[。！!]?|チャンネル登録(を)?(よろしく)?(お願いします|お願い致します)[。！!]?|字幕(提供|作成)[^。]*[。]?/g;
+function cleanHallu(t, x) {
+  const r = t.replace(HALLU, "").trim();
+  if (r !== t) x.removed = (x.removed || 0) + 1;
+  return r;
+}
+
 function toText(x) { return x.file.name + "\n\n" + x.lines.join("\n") + "\n"; }
 function download(x) {
   const blob = new Blob(["﻿" + toText(x)], { type: "text/plain;charset=utf-8" });
@@ -262,7 +270,7 @@ $("#start").onclick = async () => {
           const out = await asr(seg, { language: "japanese", task: "transcribe", chunk_length_s: 30, stride_length_s: 5, return_timestamps: true });
           const chunks = out.chunks?.length ? out.chunks : [{ timestamp: [0, null], text: out.text }];
           for (const c of chunks) {
-            const t = (c.text || "").trim();
+            const t = cleanHallu((c.text || "").trim(), x);
             if (t) x.lines.push(`[${fmt(s + (c.timestamp?.[0] ?? 0))}] ${t}`);
           }
           const doneS = Math.min(total, s + BLOCK_S);
@@ -271,7 +279,7 @@ $("#start").onclick = async () => {
           x.remainS = doneS >= 30 ? el / doneS * (total - doneS) : null;
           x.doneText = `${fmt(doneS)} / ${fmt(total)} まで終了`;
           document.title = `${Math.floor(x.pct)}% 文字起こし中`;
-          x.meta = `${fmt(doneS)} / ${fmt(total)}　経過 ${fmt(el)}　残り目安 ${fmt(el / doneS * (total - doneS))}`;
+          x.meta = `${fmt(doneS)} / ${fmt(total)}　経過 ${fmt(el)}　残り目安 ${fmt(el / doneS * (total - doneS))}` + (x.removed ? `　言っていない文を自動で削除：${x.removed}か所` : "");
           render();
         }
         x.state = "完了"; x.pct = 100; document.title = "文字起こし（完了）";
