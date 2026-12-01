@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>文字起こし</title>
+<style>
+  :root{
+    --ink:#1a1d23; --sub:#6b7280; --line:#e6e8ec; --bg:#f7f7f5; --card:#ffffff;
+    --accent:#1f3a5f; --accent-soft:#eef2f7; --ok:#2f6b4f; --err:#a33a3a;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","Meiryo","Noto Sans JP",sans-serif;
+    font-size:15px; line-height:1.8; -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:760px; margin:0 auto; padding:64px 24px 96px}
+  header{margin-bottom:40px; animation:rise .6s ease both}
+  .eyebrow{font-size:12px; letter-spacing:.2em; color:var(--sub)}
+  h1{font-size:30px; font-weight:600; letter-spacing:.04em; margin:6px 0 10px}
+  .lead{color:var(--sub); margin:0}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:28px; margin-bottom:20px; animation:rise .6s ease both}
+  .card:nth-of-type(2){animation-delay:.08s} .card:nth-of-type(3){animation-delay:.16s}
+  @keyframes rise{from{opacity:0; transform:translateY(8px)} to{opacity:1; transform:none}}
+  .label{font-size:13px; font-weight:600; letter-spacing:.06em; margin:0 0 12px}
+  .models{display:grid; grid-template-columns:1fr 1fr; gap:12px}
+  .model{border:1px solid var(--line); border-radius:10px; padding:14px 16px; cursor:pointer; transition:border-color .2s, background .2s}
+  .model input{display:none}
+  .model b{display:block; font-weight:600}
+  .model span{font-size:13px; color:var(--sub)}
+  .model:has(input:checked){border-color:var(--accent); background:var(--accent-soft)}
+  .drop{
+    border:1.5px dashed #c9ced6; border-radius:12px; padding:40px 20px; text-align:center;
+    color:var(--sub); cursor:pointer; transition:border-color .2s, background .2s;
+  }
+  .drop:hover,.drop.over{border-color:var(--accent); background:var(--accent-soft); color:var(--accent)}
+  .drop b{display:block; color:var(--ink); font-weight:600; margin-bottom:4px}
+  button{
+    font:inherit; border:0; border-radius:10px; padding:12px 22px; cursor:pointer;
+    background:var(--accent); color:#fff; font-weight:600; letter-spacing:.04em; transition:opacity .2s, transform .1s;
+  }
+  button:hover{opacity:.9} button:active{transform:scale(.98)}
+  button:disabled{opacity:.35; cursor:default}
+  button.ghost{background:transparent; color:var(--accent); border:1px solid var(--line); padding:8px 14px; font-size:13px}
+  .actions{display:flex; gap:12px; align-items:center; margin-top:20px; flex-wrap:wrap}
+  .note{font-size:13px; color:var(--sub)}
+  .status{font-size:14px; margin-top:14px; min-height:1.8em}
+  .status.err{color:var(--err)}
+  .item{border-top:1px solid var(--line); padding:16px 0}
+  .item:first-child{border-top:0; padding-top:0}
+  .row{display:flex; justify-content:space-between; gap:12px; align-items:center}
+  .name{font-weight:600; word-break:break-all}
+  .state{font-size:13px; color:var(--sub); white-space:nowrap}
+  .state.done{color:var(--ok)} .state.err{color:var(--err)}
+  .bar{height:4px; background:var(--line); border-radius:4px; overflow:hidden; margin:10px 0 6px}
+  .bar i{display:block; height:100%; width:0; background:var(--accent); transition:width .4s ease}
+  .meta{font-size:12px; color:var(--sub)}
+  .btns{display:flex; gap:8px; margin-top:8px}
+  pre{
+    white-space:pre-wrap; word-break:break-all; font-family:inherit; font-size:14px; line-height:1.9;
+    background:#fafafa; border:1px solid var(--line); border-radius:10px; padding:16px; max-height:260px; overflow:auto; margin:10px 0 0;
+  }
+  .empty{color:var(--sub); font-size:14px}
+  footer{margin-top:28px; font-size:12px; color:var(--sub); line-height:1.9}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">AUDIO TO TEXT</div>
+    <h1>文字起こし</h1>
+    <p class="lead">音声や動画のファイルを入れると、このパソコンの中だけで文字にします。ファイルが外に送られることはありません。</p>
+  </header>
+
+  <section class="card">
+    <p class="label">1　精度を選ぶ</p>
+    <div class="models">
+      <label class="model"><input type="radio" name="model" value="high" checked><b>高精度</b><span>初回だけ約560MBを読み込み。GPUを使います</span></label>
+      <label class="model"><input type="radio" name="model" value="light"><b>軽量</b><span>初回だけ約250MBを読み込み。精度は下がります</span></label>
+    </div>
+    <p class="note" id="gpuNote" style="margin:12px 0 0"></p>
+  </section>
+
+  <section class="card">
+    <p class="label">2　ファイルを入れる</p>
+    <div class="drop" id="drop">
+      <b>ここにファイルをドラッグ、またはクリックして選ぶ</b>
+      複数まとめて入れられます（m4a・mp3・wav・mp4 など）
+    </div>
+    <input type="file" id="file" accept="audio/*,video/*" multiple hidden>
+    <div class="actions">
+      <button id="start" disabled>文字起こしを始める</button>
+      <span class="note">終わるまで、このタブは閉じないでください</span>
+    </div>
+    <div class="status" id="status"></div>
+  </section>
+
+  <section class="card">
+    <p class="label">3　結果</p>
+    <div id="list"><p class="empty">まだファイルがありません</p></div>
+  </section>
+
+  <footer>
+    文字起こしには OpenAI の Whisper（ウィスパー）を使っています。読み込んだデータはブラウザに保存されるので、2回目からはすぐに始まります。
+  </footer>
+</div>
+
+<script type="module">
+import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
+env.allowLocalModels = false;
+
+const MODELS = {
+  high:  { id: "onnx-community/whisper-large-v3-turbo", dtype: { encoder_model: "q4f16", decoder_model_merged: "q4f16" }, dtypeNoF16: { encoder_model: "q4", decoder_model_merged: "q4" }, device: "webgpu" },
+  light: { id: "onnx-community/whisper-small", dtype: { encoder_model: "q8", decoder_model_merged: "q8" }, device: "wasm" },
+};
+const BLOCK_S = 120;   // 2分ずつ処理して進み具合を出す
+const SR = 16000;
+
+const $ = (s) => document.querySelector(s);
+const files = [];
+let busy = false, asr = null, loadedKey = null, hasF16 = false, hasGPU = false;
+
+// GPUが使えるか確認
+(async () => {
+  try {
+    if (navigator.gpu) {
+      const ad = await navigator.gpu.requestAdapter();
+      if (ad) { hasGPU = true; hasF16 = ad.features.has("shader-f16"); }
+    }
+  } catch (e) {}
+  $("#gpuNote").textContent = hasGPU
+    ? "このパソコンではGPUが使えます。高精度がおすすめです。"
+    : "このブラウザではGPUが使えません。高精度を選んでも、遅い方法で動きます（Chromeの最新版がおすすめです）。";
+})();
+
+// ファイル選択
+const drop = $("#drop"), input = $("#file");
+drop.onclick = () => input.click();
+input.onchange = () => addFiles(input.files);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); };
+
+function addFiles(list) {
+  for (const f of list) files.push({ file: f, text: "", lines: [], state: "待機中", pct: 0, meta: "" });
+  render();
+  $("#start").disabled = busy || !files.some(x => x.state === "待機中");
+}
+
+function fmt(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
+}
+function baseName(n) { return n.replace(/\.[^.]+$/, ""); }
+
+function render() {
+  const el = $("#list");
+  if (!files.length) { el.innerHTML = '<p class="empty">まだファイルがありません</p>'; return; }
+  el.innerHTML = "";
+  files.forEach((x, i) => {
+    const d = document.createElement("div");
+    d.className = "item";
+    const cls = x.state === "完了" ? "done" : x.state.startsWith("エラー") ? "err" : "";
+    d.innerHTML = `
+      <div class="row"><div class="name"></div><div class="state ${cls}">${x.state}</div></div>
+      <div class="bar"><i style="width:${x.pct}%"></i></div>
+      <div class="meta">${x.meta}</div>
+      <div class="btns"></div>`;
+    d.querySelector(".name").textContent = x.file.name;
+    const btns = d.querySelector(".btns");
+    if (x.lines.length) {
+      const b1 = document.createElement("button"); b1.className = "ghost";
+      b1.textContent = x.state === "完了" ? "テキストをダウンロード" : "途中までをダウンロード";
+      b1.onclick = () => download(x);
+      const b2 = document.createElement("button"); b2.className = "ghost"; b2.textContent = "コピー";
+      b2.onclick = async () => { await navigator.clipboard.writeText(toText(x)); b2.textContent = "コピーしました"; setTimeout(() => b2.textContent = "コピー", 1500); };
+      btns.append(b1, b2);
+      const pre = document.createElement("pre");
+      pre.textContent = x.lines.slice(-12).join("\n");
+      d.append(pre);
+    }
+    el.append(d);
+  });
+}
+
+function toText(x) { return x.file.name + "\n\n" + x.lines.join("\n") + "\n"; }
+function download(x) {
+  const blob = new Blob(["﻿" + toText(x)], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = baseName(x.file.name) + "_文字起こし.txt";
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function status(msg, err) { const s = $("#status"); s.textContent = msg; s.className = "status" + (err ? " err" : ""); }
+
+async function loadModel() {
+  const key = document.querySelector('input[name="model"]:checked').value;
+  if (asr && loadedKey === key) return;
+  const m = MODELS[key];
+  const device = (m.device === "webgpu" && hasGPU) ? "webgpu" : "wasm";
+  const dtype = (device === "webgpu" && !hasF16 && m.dtypeNoF16) ? m.dtypeNoF16 : (device === "wasm" && m.dtypeNoF16 ? m.dtypeNoF16 : m.dtype);
+  const prog = {};
+  status("文字起こし用のデータを読み込んでいます…（初回は数分かかります）");
+  asr = await pipeline("automatic-speech-recognition", m.id, {
+    device, dtype,
+    progress_callback: (p) => {
+      if (p.status === "progress" && p.total) {
+        prog[p.file] = [p.loaded, p.total];
+        let a = 0, b = 0; for (const k in prog) { a += prog[k][0]; b += prog[k][1]; }
+        status(`文字起こし用のデータを読み込んでいます… ${Math.floor(a / b * 100)}%（${(a / 1e6).toFixed(0)}MB / ${(b / 1e6).toFixed(0)}MB）`);
+      }
+    },
+  });
+  loadedKey = key;
+}
+
+async function decode(file) {
+  const buf = await file.arrayBuffer();
+  const ctx = new AudioContext({ sampleRate: SR });
+  try {
+    const ab = await ctx.decodeAudioData(buf);
+    if (ab.numberOfChannels === 1) return ab.getChannelData(0);
+    const a = ab.getChannelData(0), b = ab.getChannelData(1), out = new Float32Array(a.length);
+    for (let i = 0; i < a.length; i++) out[i] = (a[i] + b[i]) / 2;
+    return out;
+  } finally { ctx.close(); }
+}
+
+$("#start").onclick = async () => {
+  busy = true; $("#start").disabled = true;
+  let lock = null;
+  try { lock = await navigator.wakeLock?.request("screen"); } catch (e) {}
+  try {
+    await loadModel();
+    for (const x of files) {
+      if (x.state !== "待機中") continue;
+      try {
+        x.state = "音声を読み込み中"; render();
+        status(`「${x.file.name}」を読み込んでいます…`);
+        const audio = await decode(x.file);
+        const total = audio.length / SR;
+        const t0 = performance.now();
+        x.state = "文字起こし中"; render();
+        status(`「${x.file.name}」を文字起こししています`);
+        for (let s = 0; s < total; s += BLOCK_S) {
+          const seg = audio.subarray(Math.floor(s * SR), Math.floor(Math.min(total, s + BLOCK_S) * SR));
+          if (seg.length < SR * 0.5) break;
+          const out = await asr(seg, { language: "japanese", task: "transcribe", chunk_length_s: 30, stride_length_s: 5, return_timestamps: true });
+          const chunks = out.chunks?.length ? out.chunks : [{ timestamp: [0, null], text: out.text }];
+          for (const c of chunks) {
+            const t = (c.text || "").trim();
+            if (t) x.lines.push(`[${fmt(s + (c.timestamp?.[0] ?? 0))}] ${t}`);
+          }
+          const doneS = Math.min(total, s + BLOCK_S);
+          const el = (performance.now() - t0) / 1000;
+          x.pct = doneS / total * 100;
+          x.meta = `${fmt(doneS)} / ${fmt(total)}　経過 ${fmt(el)}　残り目安 ${fmt(el / doneS * (total - doneS))}`;
+          render();
+        }
+        x.state = "完了"; x.pct = 100;
+        x.meta = `音声 ${fmt(total)}　かかった時間 ${fmt((performance.now() - t0) / 1000)}`;
+        render();
+      } catch (e) {
+        console.error(e);
+        x.state = "エラー"; x.meta = String(e?.message || e); render();
+      }
+    }
+    status("すべて終わりました。各ファイルの「テキストをダウンロード」から保存してください。");
+  } catch (e) {
+    console.error(e);
+    status("うまく始められませんでした：" + (e?.message || e), true);
+  } finally {
+    busy = false;
+    try { await lock?.release(); } catch (e) {}
+    $("#start").disabled = !files.some(x => x.state === "待機中");
+  }
+};
+</script>
+</body>
+</html>
